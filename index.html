@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0284c7" />
+  <title>Family Reset &amp; Calendar</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header no-print">
+    <div class="header-inner">
+      <div class="brand-block">
+        <div class="brand-badge" aria-hidden="true">★</div>
+        <div>
+          <h1>Family Reset &amp; Calendar</h1>
+          <p class="subtitle">Clean Fuel • Earned Screen Time • Daily Rhythm</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="streak-pill" title="Consecutive days Amelia completed all 5 tasks">
+          <span class="star-icon">⭐</span>
+          <span><strong id="streakCount">0</strong> Day Streak</span>
+        </div>
+        <div class="streak-pill month-stars" title="Total gold stars earned in selected month">
+          <span>🏆</span>
+          <span><strong id="monthStarCount">0</strong> Stars This Month</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="exportBackupBtn">Export Backup</button>
+        <label class="btn btn-outline btn-sm file-btn" for="importBackupInput">
+          Restore
+          <input type="file" id="importBackupInput" accept=".json" hidden />
+        </label>
+      </div>
+    </div>
+
+    <nav class="tab-bar" role="tablist" aria-label="Main Sections">
+      <button type="button" class="tab-btn active" data-tab="calendar" role="tab" aria-selected="true">📅 Calendar</button>
+      <button type="button" class="tab-btn" data-tab="menu" role="tab" aria-selected="false">🍽️ Weekly Menu</button>
+      <button type="button" class="tab-btn" data-tab="shopping" role="tab" aria-selected="false">🛒 Shopping List</button>
+      <button type="button" class="tab-btn" data-tab="recipes" role="tab" aria-selected="false">🥣 Recipes &amp; Snacks</button>
+      <button type="button" class="tab-btn" data-tab="memos" role="tab" aria-selected="false">📋 Memos &amp; Log</button>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <!-- ==================== TAB 1: CALENDAR ==================== -->
+    <section id="tab-calendar" class="tab-panel active">
+      <div class="calendar-layout">
+        <!-- Left: 12-Month Kids Calendar Grid -->
+        <div class="card calendar-card">
+          <div class="calendar-toolbar">
+            <div class="cal-nav-group">
+              <button type="button" class="btn btn-icon" id="prevMonthBtn" aria-label="Previous Month">◀</button>
+              <select id="monthSelect" class="select-control" aria-label="Select Month"></select>
+              <select id="yearSelect" class="select-control" aria-label="Select Year"></select>
+              <button type="button" class="btn btn-icon" id="nextMonthBtn" aria-label="Next Month">▶</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="todayBtn">Today</button>
+          </div>
+
+          <div class="calendar-legend">
+            <span><i class="legend-dot star"></i> 5/5 Tasks = Gold Star</span>
+            <span><i class="legend-dot event"></i> Event (Dance, Movie, Outing)</span>
+          </div>
+
+          <div class="weekdays-row" aria-hidden="true">
+            <div>Sun</div>
+            <div>Mon</div>
+            <div>Tue</div>
+            <div>Wed</div>
+            <div>Thu</div>
+            <div>Fri</div>
+            <div>Sat</div>
+          </div>
+          <div id="calendarGrid" class="calendar-grid"></div>
+        </div>
+
+        <!-- Right: Selected Day Hub (Amelia's 5 Tasks + Events + Screen Vault + Sleep) -->
+        <div class="day-sidebar">
+          <div class="card day-header-card">
+            <div class="day-title-row">
+              <div>
+                <span class="eyebrow">SELECTED DATE</span>
+                <h2 id="selectedDateHeading">Today</h2>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="openAddEventBtn">+ Add Event</button>
+            </div>
+
+            <!-- Events List for Selected Date -->
+            <div id="dayEventsList" class="day-events-list"></div>
+          </div>
+
+          <!-- 1-Hour Screen Time Vault -->
+          <div id="screenVaultCard" class="card vault-card locked">
+            <div class="vault-top">
+              <div class="vault-icon" id="vaultIcon">🔒</div>
+              <div>
+                <div class="vault-status-label" id="vaultStatusTitle">SCREEN TIME LOCKED</div>
+                <div class="vault-sub" id="vaultStatusSub">Complete all 5 tasks to unlock 1 Hour Screen Time</div>
+              </div>
+            </div>
+
+            <div class="progress-wrap">
+              <div class="progress-bar">
+                <div class="progress-fill" id="dailyTaskProgressFill" style="width: 0%;"></div>
+              </div>
+              <span class="progress-text" id="dailyTaskProgressText">0 / 5 Done</span>
+            </div>
+
+            <div id="screenTimerBox" class="timer-box hidden">
+              <div class="timer-display" id="timerDisplay">60:00</div>
+              <div class="timer-controls">
+                <button type="button" class="btn btn-success btn-sm" id="startTimerBtn">Start 1 Hr</button>
+                <button type="button" class="btn btn-outline btn-sm" id="pauseTimerBtn">Pause</button>
+                <button type="button" class="btn btn-outline btn-sm" id="resetTimerBtn">Reset</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Amelia's Daily 5 Checklist -->
+          <div class="card tasks-card">
+            <div class="card-header-row">
+              <h3>Amelia's Daily 5 Tasks</h3>
+              <button type="button" class="btn btn-ghost btn-sm" id="editDailyTasksBtn">Edit 5 Tasks</button>
+            </div>
+            <ul id="dailyTasksList" class="task-checklist"></ul>
+          </div>
+
+          <!-- Evening Sleep Anchor -->
+          <div class="card sleep-card">
+            <h3>🌙 Evening Sleep Rhythm</h3>
+            <label class="check-row">
+              <input type="checkbox" id="sleepScreensCheck" />
+              <span><strong>7:30 PM</strong> — All screens off &amp; plugged in kitchen</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="sleepBedCheck" />
+              <span><strong>8:30 PM</strong> — Teeth brushed &amp; lights out (10–11 hrs sleep)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WEEKLY MENU ==================== -->
+    <section id="tab-menu" class="tab-panel">
+      <div class="section-banner card">
+        <div>
+          <h2>Weekly Dinner &amp; School Lunch Planner</h2>
+          <p>Whole-food dinners and zero-deli-meat school lunches for Amelia.</p>
+        </div>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-secondary" id="loadSampleMenuBtn">Load Sample Clean Week</button>
+          <button type="button" class="btn btn-primary" id="pushMenuToShopBtn">+ Send Ingredients to Shopping List</button>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <h3 class="subsection-title">🎒 Amelia's School Lunch Rotation (Mon–Fri • No Deli Meat)</h3>
+        <div id="schoolLunchGrid" class="lunch-grid"></div>
+      </div>
+
+      <div class="menu-section">
+        <h3 class="subsection-title">🥩 Family Clean Dinners (Mon–Sun)</h3>
+        <div id="familyDinnerGrid" class="dinner-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: SHOPPING LIST ==================== -->
+    <section id="tab-shopping" class="tab-panel">
+      <div class="shopping-layout">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>Whole-Food Shopping List</h2>
+              <p class="muted">Tap items as you shop. Items from recipes or the weekly menu appear here.</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="clearCheckedShopBtn">Clear Checked</button>
+          </div>
+
+          <form id="addShopItemForm" class="inline-form">
+            <input type="text" id="shopItemName" class="input-control" placeholder="Add clean item (e.g., Organic rolled oats, Grass-fed butter)..." required />
+            <select id="shopItemCategory" class="select-control">
+              <option value="Produce">Produce</option>
+              <option value="Pastured Meats & Eggs">Pastured Meats &amp; Eggs</option>
+              <option value="Grass-Fed Dairy">Grass-Fed Dairy</option>
+              <option value="Organic Grains & Pantry">Organic Grains &amp; Pantry</option>
+              <option value="Natural Sweeteners & Fats">Natural Sweeteners &amp; Fats</option>
+            </select>
+            <button type="submit" class="btn btn-primary">+ Add</button>
+          </form>
+
+          <div id="shoppingCategoriesContainer" class="shopping-categories"></div>
+        </div>
+
+        <!-- Clean Swaps & Brand Recommendations -->
+        <aside class="card guide-sidebar">
+          <h3>✅ Clean Kitchen &amp; Brand Guide</h3>
+          <p class="muted small">Quick reference to keep dyes, seed oils, HFCS, and glyphosate out of the cart.</p>
+          <div id="cleanBrandGuideContainer" class="brand-guide-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: RECIPES & SNACKS ==================== -->
+    <section id="tab-recipes" class="tab-panel">
+      <div class="card recipes-header-card">
+        <div class="recipes-top-row">
+          <div>
+            <h2>Homemade Holistic Snacks &amp; Recipe Finder</h2>
+            <p class="muted">Browse family make-together snacks or search thousands of new recipes online.</p>
+          </div>
+          <div class="subtab-pills">
+            <button type="button" class="pill-switch active" id="showCookbookBtn">🏠 My Family Cookbook (<span id="cookbookCount">0</span>)</button>
+            <button type="button" class="pill-switch" id="showOnlineSearchBtn">🌐 Search New Recipes Online</button>
+          </div>
+        </div>
+
+        <!-- Cookbook Controls -->
+        <div id="cookbookControls" class="recipes-controls">
+          <div class="search-row">
+            <input type="search" id="cookbookSearchInput" class="input-control" placeholder="Search family snacks by name or ingredient (e.g., cheddar, oats, honey, apple)..." />
+            <button type="button" class="btn btn-primary" id="openNewRecipeModalBtn">+ Create Recipe</button>
+          </div>
+          <div id="recipeFilterChips" class="chip-row">
+            <button type="button" class="filter-chip active" data-filter="All">All</button>
+            <button type="button" class="filter-chip" data-filter="Kid Favorites">Kid Favorites</button>
+            <button type="button" class="filter-chip" data-filter="No-Bake">No-Bake</button>
+            <button type="button" class="filter-chip" data-filter="Lunchbox Ready">Lunchbox Ready</button>
+            <button type="button" class="filter-chip" data-filter="Savory">Savory</button>
+            <button type="button" class="filter-chip" data-filter="Sweet">Sweet</button>
+          </div>
+        </div>
+
+        <!-- Online Search Controls -->
+        <div id="onlineSearchControls" class="recipes-controls hidden">
+          <form id="onlineRecipeSearchForm" class="search-row">
+            <input type="search" id="onlineRecipeQuery" class="input-control" placeholder="Search online recipes by dish or ingredient (e.g., chicken, banana, beef, oats, berry)..." required />
+            <button type="submit" class="btn btn-primary">Search Online</button>
+          </form>
+          <div class="chip-row">
+            <span class="muted small">Quick Ideas:</span>
+            <button type="button" class="filter-chip quick-online-btn" data-query="chicken">Chicken</button>
+            <button type="button" class="filter-chip quick-online-btn" data-query="beef">Beef</button>
+            <button type="button" class="filter-chip quick-online-btn" data-query="banana">Banana</button>
+            <button type="button" class="filter-chip quick-online-btn" data-query="oats">Oats</button>
+            <button type="button" class="filter-chip quick-online-btn" data-query="salmon">Salmon</button>
+            <button type="button" class="filter-chip quick-online-btn" data-query="egg">Eggs</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="recipesGrid" class="recipes-grid"></div>
+    </section>
+
+    <!-- ==================== TAB 5: MEMOS & LOG ==================== -->
+    <section id="tab-memos" class="tab-panel">
+      <div class="memos-layout">
+        <!-- Left: Household Memos & Sunday Batch Prep -->
+        <div class="card no-print">
+          <div class="card-header-row">
+            <div>
+              <h2>📌 Household Memos &amp; Prep Notes</h2>
+              <p class="muted">Keep Sunday prep routines, school notes, and house rules pinned.</p>
+            </div>
+          </div>
+
+          <form id="addMemoForm" class="stack-form">
+            <input type="text" id="memoTitleInput" class="input-control" placeholder="Memo title (e.g., Sunday 90-Min Batch Prep)" required />
+            <textarea id="memoBodyInput" class="input-control" rows="3" placeholder="Write checklist or note..." required></textarea>
+            <button type="submit" class="btn btn-primary">+ Pin Memo</button>
+          </form>
+
+          <div id="memosList" class="memos-list"></div>
+        </div>
+
+        <!-- Right: Ingredient, Chemical & Symptom Documentation Log -->
+        <div class="card log-card">
+          <div class="card-header-row">
+            <div>
+              <h2>📑 Ingredient &amp; Symptom Documentation Log</h2>
+              <p class="muted">Track outside processed snacks, additives, and any physical, sleep, or behavioral reactions.</p>
+            </div>
+            <div class="banner-actions no-print">
+              <button type="button" class="btn btn-outline btn-sm" id="exportLogCsvBtn">Export CSV</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="printLogBtn">Print Report</button>
+            </div>
+          </div>
+
+          <form id="symptomLogForm" class="stack-form no-print">
+            <div class="two-col">
+              <div>
+                <label class="field-label" for="logDateInput">Date</label>
+                <input type="date" id="logDateInput" class="input-control" required />
+              </div>
+              <div>
+                <label class="field-label" for="logSeverityInput">Reaction Level</label>
+                <select id="logSeverityInput" class="select-control full-width">
+                  <option value="Mild">Mild</option>
+                  <option value="Moderate" selected>Moderate</option>
+                  <option value="Strong">Strong</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="field-label" for="logFoodInput">Food / Snack Consumed</label>
+              <input type="text" id="logFoodInput" class="input-control" placeholder="e.g., Conventional cheese crackers, colored fruit snacks, sugary juice..." required />
+            </div>
+
+            <div>
+              <span class="field-label">Suspected Additives / Chemicals (Tap to Tag)</span>
+              <div id="additiveTagButtons" class="chip-row">
+                <button type="button" class="tag-toggle" data-tag="Red 40">Red 40</button>
+                <button type="button" class="tag-toggle" data-tag="Yellow 5 / 6">Yellow 5 / 6</button>
+                <button type="button" class="tag-toggle" data-tag="Blue 1">Blue 1</button>
+                <button type="button" class="tag-toggle" data-tag="Seed Oils (Canola/Soy/Corn)">Seed Oils</button>
+                <button type="button" class="tag-toggle" data-tag="HFCS / Refined Sugar">HFCS / Refined Sugar</button>
+                <button type="button" class="tag-toggle" data-tag="Glyphosate-Risk Grains">Glyphosate-Risk Grains</button>
+                <button type="button" class="tag-toggle" data-tag="BHA / BHT / TBHQ">BHA / BHT / TBHQ</button>
+                <button type="button" class="tag-toggle" data-tag="Sodium Nitrite">Sodium Nitrite</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="field-label" for="logSymptomsInput">Observed Symptoms / Notes</label>
+              <textarea id="logSymptomsInput" class="input-control" rows="2" placeholder="e.g., Stomach ache 45 mins later, hyperactivity, trouble falling asleep, skin rash..." required></textarea>
+            </div>
+
+            <button type="submit" class="btn btn-danger">+ Save Documentation Entry</button>
+          </form>
+
+          <div id="symptomLogEntries" class="log-entries-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Modal 1: Add Event to Date -->
+  <div id="eventModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="eventModalTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="eventModalTitle">Add Activity / Event</h3>
+        <button type="button" class="btn btn-icon close-modal-btn" data-close="eventModal">✕</button>
+      </div>
+      <form id="addEventForm" class="stack-form">
+        <div>
+          <label class="field-label" for="eventTitleInput">Activity Name</label>
+          <input type="text" id="eventTitleInput" class="input-control" placeholder="e.g., Dance Class, Family Movie Night, Library..." required />
+        </div>
+        <div class="two-col">
+          <div>
+            <label class="field-label" for="eventTimeInput">Time (Optional)</label>
+            <input type="time" id="eventTimeInput" class="input-control" />
+          </div>
+          <div>
+            <label class="field-label" for="eventCategoryInput">Type</label>
+            <select id="eventCategoryInput" class="select-control full-width">
+              <option value="💃 Dance">💃 Dance</option>
+              <option value="🎬 Movie">🎬 Movie</option>
+              <option value="🏅 Practice / Sport">🏅 Practice / Sport</option>
+              <option value="📚 School / Library">📚 School / Library</option>
+              <option value="🌲 Family Outing">🌲 Family Outing</option>
+              <option value="⭐ Special Event">⭐ Special Event</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal-btn" data-close="eventModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Event</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Edit Amelia's 5 Daily Tasks -->
+  <div id="editTasksModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editTasksTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="editTasksTitle">Customize Amelia's 5 Daily Tasks</h3>
+        <button type="button" class="btn btn-icon close-modal-btn" data-close="editTasksModal">✕</button>
+      </div>
+      <form id="editTasksForm" class="stack-form">
+        <p class="muted small">All 5 tasks must be checked each day to unlock 1 hour of screen time.</p>
+        <input type="text" class="input-control task-template-input" data-index="0" required />
+        <input type="text" class="input-control task-template-input" data-index="1" required />
+        <input type="text" class="input-control task-template-input" data-index="2" required />
+        <input type="text" class="input-control task-template-input" data-index="3" required />
+        <input type="text" class="input-control task-template-input" data-index="4" required />
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal-btn" data-close="editTasksModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save 5 Tasks</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 3: Recipe Detail (Cookbook + Online Recipe Clean Scanner) -->
+  <div id="recipeDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailRecipeTitle">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 id="detailRecipeTitle">Recipe Details</h3>
+        <button type="button" class="btn btn-icon close-modal-btn" data-close="recipeDetailModal">✕</button>
+      </div>
+      <div id="recipeDetailBody" class="recipe-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Add Custom Family Recipe -->
+  <div id="newRecipeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="newRecipeModalTitle">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 id="newRecipeModalTitle">Add Homemade Family Recipe</h3>
+        <button type="button" class="btn btn-icon close-modal-btn" data-close="newRecipeModal">✕</button>
+      </div>
+      <form id="newRecipeForm" class="stack-form">
+        <div class="two-col">
+          <div>
+            <label class="field-label" for="newRecTitle">Recipe Name</label>
+            <input type="text" id="newRecTitle" class="input-control" placeholder="e.g., Honey Cinnamon Baked Pears" required />
+          </div>
+          <div>
+            <label class="field-label" for="newRecTag">Primary Tag</label>
+            <select id="newRecTag" class="select-control full-width">
+              <option value="Kid Favorites">Kid Favorites</option>
+              <option value="No-Bake">No-Bake</option>
+              <option value="Lunchbox Ready">Lunchbox Ready</option>
+              <option value="Savory">Savory</option>
+              <option value="Sweet">Sweet</option>
+            </select>
+          </div>
+        </div>
+        <div class="two-col">
+          <div>
+            <label class="field-label" for="newRecPrep">Prep / Cook Time</label>
+            <input type="text" id="newRecPrep" class="input-control" placeholder="e.g., 15 mins" value="15 mins" />
+          </div>
+          <div>
+            <label class="field-label" for="newRecAmelia">Amelia's Kitchen Job</label>
+            <input type="text" id="newRecAmelia" class="input-control" placeholder="e.g., Measure oats and stir in raw honey" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="newRecIngredients">Ingredients (One per line)</label>
+          <textarea id="newRecIngredients" class="input-control" rows="4" placeholder="2 cups organic rolled oats&#10;1/3 cup raw local honey&#10;1/4 cup melted grass-fed butter" required></textarea>
+        </div>
+        <div>
+          <label class="field-label" for="newRecSteps">Instructions (One step per line)</label>
+          <textarea id="newRecSteps" class="input-control" rows="4" placeholder="Mix all ingredients in a large bowl.&#10;Press firmly into a parchment-lined pan." required></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal-btn" data-close="newRecipeModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save to Family Cookbook</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastBanner" class="toast-banner" role="status" aria-live="polite"></div>
+
+  <script src="recipes-data.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
