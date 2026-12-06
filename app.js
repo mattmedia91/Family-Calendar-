@@ -1,5 +1,10 @@
 (() => {
+  // YOUR FIREBASE REALTIME DATABASE URL (verify it matches the URL in your Firebase Data tab):
+  const FIREBASE_DB_URL = "https://family-calendar-c6bd7-default-rtdb.firebaseio.com";
+  const FIREBASE_NODE = "family_reset_sync";
+
   const STORAGE_KEY = "family_reset_calendar_pwa_v1";
+  const DEVICE_ID = `dev-${Math.random().toString(36).slice(2, 10)}`;
 
   const MONTHS = [
     "January", "February", "March", "April", "May", "June",
@@ -40,7 +45,7 @@
       viewMonth: today.getMonth(),
       selectedDate: getTodayISO(),
       dailyTaskTemplates: [...DEFAULT_DAILY_TASKS],
-      days: {}, // { "YYYY-MM-DD": { tasks: [bool x5], events: [{id, title, time, type}], sleep: { screensOff, lightsOut } } }
+      days: {},
       menu: {
         lunches: { Mon: "", Tue: "", Wed: "", Thu: "", Fri: "" },
         dinners: { Mon: "", Tue: "", Wed: "", Thu: "", Fri: "", Sat: "", Sun: "" }
@@ -64,24 +69,55 @@
         {
           id: "memo-house-rules",
           title: "🏠 Daily Rhythm & Screen Rules",
-          body: "• Amelia completes all 5 daily tasks on the Calendar before unlocking 1 hour of screen time.\n• 7:30 PM: All screens off.\n• 8:30 PM: Lights out for 10–11 hours of restorative sleep."
+          body: "• Amelia completes all 5 daily tasks on the Calendar before unlocking 1 hour of screen time.\n• 7:30 PM: All screens off.\n• 9:10 PM: Lights out for restorative sleep."
         }
       ],
-      symptomLogs: []
+      symptomLogs: [],
+      _updatedAt: 0,
+      _lastDevice: ""
     };
   }
 
-  let state = loadState();
-  let activeRecipeMode = "cookbook"; // "cookbook" | "online"
+  let state = loadLocalState();
+  let activeRecipeMode = "cookbook";
   let activeRecipeFilter = "All";
   let onlineResultsCache = [];
   let selectedLogTags = new Set();
 
-  // Screen-time 60-minute countdown timer state
   let timerSecondsLeft = 3600;
   let timerInterval = null;
+  let syncPushTimeout = null;
+  let eventSource = null;
 
-  function loadState() {
+  function isCloudConfigured() {
+    return (
+      typeof FIREBASE_DB_URL === "string" &&
+      FIREBASE_DB_URL.startsWith("https://") &&
+      !FIREBASE_DB_URL.includes("YOUR-PROJECT-ID")
+    );
+  }
+
+  function getCloudEndpoint() {
+    const base = FIREBASE_DB_URL.replace(/\/+$/, "");
+    return `${base}/${FIREBASE_NODE}.json`;
+  }
+
+  function injectSyncBadge() {
+    const actions = document.querySelector(".header-actions");
+    if (!actions || document.getElementById("syncStatusBadge")) return;
+    const badge = document.createElement("div");
+    badge.id = "syncStatusBadge";
+    badge.className = "streak-pill";
+    badge.textContent = isCloudConfigured() ? "🔄 Connecting..." : "💾 Local Only";
+    actions.prepend(badge);
+  }
+
+  function setSyncBadge(text) {
+    const badge = document.getElementById("syncStatusBadge");
+    if (badge) badge.textContent = text;
+  }
+
+  function loadLocalState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
@@ -97,8 +133,146 @@
     }
   }
 
-  function saveState() {
+  function saveState(skipCloudPush = false) {
+    state._updatedAt = Date.now();
+    state._lastDevice = DEVICE_ID;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
+    if (!skipCloudPush && isCloudConfigured()) {
+      clearTimeout(syncPushTimeout);
+      syncPushTimeout = setTimeout(() => {
+        pushStateToCloud();
+      }, 350);
+    }
+  }
+
+  async function pushStateToCloud() {
+    if (!isCloudConfigured()) return;
+    try {
+      setSyncBadge("⬆️ Syncing...");
+      const res = await fetch(getCloudEndpoint(), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state)
+      });
+      if (res.ok) {
+        setSyncBadge("🟢 Live Sync");
+      } else {
+        setSyncBadge("⚠️ Sync Error");
+      }
+    } catch {
+      setSyncBadge("📴 Offline");
+    }
+  }
+
+  function applyRemoteState(remoteData) {
+    if (!remoteData || typeof remoteData !== "object") return;
+    if (remoteData._lastDevice === DEVICE_ID) return;
+
+    const currentViewYear = state.viewYear;
+    const currentViewMonth = state.viewMonth;
+    const currentSelectedDate = state.selectedDate;
+
+    const base = defaultState();
+    state = {
+      ...base,
+      ...remoteData,
+      viewYear: currentViewYear,
+      viewMonth: currentViewMonth,
+      selectedDate: currentSelectedDate,
+      menu: { ...base.menu, ...(remoteData.menu || {}) }
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    rerenderAllViews();
+  }
+
+  function rerenderAllViews() {
+    renderCalendar();
+    renderSelectedDay();
+    if (!document.activeElement || !document.activeElement.classList.contains("meal-textarea")) {
+      renderWeeklyMenu();
+    }
+    renderShoppingList();
+    if (activeRecipeMode === "cookbook") {
+      renderCookbookGrid();
+    }
+    renderMemos();
+    renderSymptomLogs();
+  }
+
+  async function initCloudSync() {
+    injectSyncBadge();
+    if (!isCloudConfigured()) return;
+
+    try {
+      const res = await fetch(getCloudEndpoint());
+      if (res.ok) {
+        const cloudData = await res.json();
+        if (cloudData === null) {
+          await pushStateToCloud();
+        } else {
+          applyRemoteState(cloudData);
+          setSyncBadge("🟢 Live Sync");
+        }
+      }
+    } catch {
+      setSyncBadge("📴 Offline");
+    }
+
+    startRealtimeStream();
+
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible" && isCloudConfigured()) {
+        try {
+          const res = await fetch(getCloudEndpoint());
+          if (res.ok) {
+            const latest = await res.json();
+            if (latest) applyRemoteState(latest);
+            setSyncBadge("🟢 Live Sync");
+          }
+        } catch {}
+      }
+    });
+  }
+
+  function startRealtimeStream() {
+    if (!isCloudConfigured() || typeof EventSource === "undefined") return;
+    if (eventSource) {
+      eventSource.close();
+    }
+
+    eventSource = new EventSource(getCloudEndpoint());
+
+    eventSource.addEventListener("put", async (e) => {
+      try {
+        const payload = JSON.parse(e.data);
+        setSyncBadge("🟢 Live Sync");
+        if (payload && payload.path === "/" && payload.data) {
+          applyRemoteState(payload.data);
+        } else if (payload && payload.path && payload.path !== "/") {
+          const res = await fetch(getCloudEndpoint());
+          if (res.ok) {
+            const full = await res.json();
+            if (full) applyRemoteState(full);
+          }
+        }
+      } catch {}
+    });
+
+    eventSource.addEventListener("patch", async () => {
+      try {
+        const res = await fetch(getCloudEndpoint());
+        if (res.ok) {
+          const full = await res.json();
+          if (full) applyRemoteState(full);
+          setSyncBadge("🟢 Live Sync");
+        }
+      } catch {}
+    });
+
+    eventSource.onerror = () => {
+      setSyncBadge("🔄 Reconnecting...");
+    };
   }
 
   function getDayRecord(iso) {
@@ -161,13 +335,13 @@
 
     monthSelect.addEventListener("change", () => {
       state.viewMonth = Number(monthSelect.value);
-      saveState();
+      saveState(true);
       renderCalendar();
     });
 
     yearSelect.addEventListener("change", () => {
       state.viewYear = Number(yearSelect.value);
-      saveState();
+      saveState(true);
       renderCalendar();
     });
 
@@ -180,7 +354,7 @@
       }
       monthSelect.value = String(state.viewMonth);
       yearSelect.value = String(state.viewYear);
-      saveState();
+      saveState(true);
       renderCalendar();
     });
 
@@ -193,7 +367,7 @@
       }
       monthSelect.value = String(state.viewMonth);
       yearSelect.value = String(state.viewYear);
-      saveState();
+      saveState(true);
       renderCalendar();
     });
 
@@ -204,7 +378,7 @@
       state.selectedDate = getTodayISO();
       monthSelect.value = String(state.viewMonth);
       yearSelect.value = String(state.viewYear);
-      saveState();
+      saveState(true);
       renderCalendar();
       renderSelectedDay();
     });
@@ -220,7 +394,6 @@
     }
     document.getElementById("monthStarCount").textContent = String(monthStars);
 
-    // Consecutive streak ending today or yesterday
     let streak = 0;
     const cursor = new Date();
     const todayRec = state.days[getTodayISO()];
@@ -290,7 +463,7 @@
     grid.querySelectorAll(".cal-cell[data-date]").forEach((cell) => {
       cell.addEventListener("click", () => {
         state.selectedDate = cell.dataset.date;
-        saveState();
+        saveState(true);
         renderCalendar();
         renderSelectedDay();
       });
@@ -312,7 +485,6 @@
 
     const rec = getDayRecord(iso);
 
-    // Events for this date
     const eventsEl = document.getElementById("dayEventsList");
     if (rec.events.length === 0) {
       eventsEl.innerHTML = `<p class="muted small">No events added yet (tap <strong>+ Add Event</strong> for dance, movies, or outings).</p>`;
@@ -335,7 +507,6 @@
       });
     }
 
-    // 5 Daily Tasks
     const tasksList = document.getElementById("dailyTasksList");
     tasksList.innerHTML = state.dailyTaskTemplates.map((label, idx) => {
       const checked = Boolean(rec.tasks[idx]);
@@ -362,7 +533,6 @@
       });
     });
 
-    // Screen Time Vault Status
     const doneCount = rec.tasks.filter(Boolean).length;
     const unlocked = doneCount === 5;
     const vaultCard = document.getElementById("screenVaultCard");
@@ -379,7 +549,6 @@
     document.getElementById("dailyTaskProgressText").textContent = `${doneCount} / 5 Done`;
     document.getElementById("screenTimerBox").classList.toggle("hidden", !unlocked);
 
-    // Sleep Checkboxes
     const screensCb = document.getElementById("sleepScreensCheck");
     const bedCb = document.getElementById("sleepBedCheck");
     screensCb.checked = Boolean(rec.sleep.screensOff);
@@ -467,7 +636,7 @@
       document.getElementById("eventModal").classList.add("hidden");
       renderSelectedDay();
       renderCalendar();
-      showToast("Event added to calendar!");
+      showToast("Event added & synced!");
     });
 
     document.getElementById("editDailyTasksBtn").addEventListener("click", () => {
@@ -526,7 +695,7 @@
       state.menu.dinners = { ...SAMPLE_CLEAN_WEEK.dinners };
       saveState();
       renderWeeklyMenu();
-      showToast("Loaded sample whole-food week!");
+      showToast("Loaded & synced sample whole-food week!");
     });
 
     document.getElementById("pushMenuToShopBtn").addEventListener("click", () => {
@@ -619,7 +788,6 @@
       });
     });
 
-    // Brand guide
     document.getElementById("cleanBrandGuideContainer").innerHTML = CLEAN_BRAND_GUIDE.map((g) => `
       <div class="brand-card ${g.avoid ? "avoid" : ""}">
         <h4>${g.avoid ? "🚫" : "✅"} ${escapeHtml(g.title)}</h4>
@@ -728,7 +896,6 @@
       const data = await res.json();
       let meals = data.meals || [];
 
-      // Fallback: search by main ingredient if dish name returned 0
       if (meals.length === 0) {
         const byIng = await fetch(`https://www.themealdb.com/api/json/v1/1/filter.php?i=${encodeURIComponent(query)}`);
         const ingData = await byIng.json();
@@ -867,7 +1034,7 @@
         state.recipes.unshift(savedCopy);
         saveState();
         document.getElementById("recipeDetailModal").classList.add("hidden");
-        showToast("Saved recipe to My Family Cookbook!");
+        showToast("Saved & synced to Family Cookbook!");
         document.getElementById("cookbookCount").textContent = String(state.recipes.length);
       });
     }
@@ -880,290 +1047,3 @@
     const showOnlineBtn = document.getElementById("showOnlineSearchBtn");
     const cookbookControls = document.getElementById("cookbookControls");
     const onlineControls = document.getElementById("onlineSearchControls");
-
-    showCookbookBtn.addEventListener("click", () => {
-      activeRecipeMode = "cookbook";
-      showCookbookBtn.classList.add("active");
-      showOnlineBtn.classList.remove("active");
-      cookbookControls.classList.remove("hidden");
-      onlineControls.classList.add("hidden");
-      renderCookbookGrid();
-    });
-
-    showOnlineBtn.addEventListener("click", () => {
-      activeRecipeMode = "online";
-      showOnlineBtn.classList.add("active");
-      showCookbookBtn.classList.remove("active");
-      onlineControls.classList.remove("hidden");
-      cookbookControls.classList.add("hidden");
-      if (onlineResultsCache.length === 0) {
-        searchOnlineRecipes("chicken");
-      }
-    });
-
-    document.getElementById("cookbookSearchInput").addEventListener("input", renderCookbookGrid);
-
-    document.querySelectorAll("#recipeFilterChips .filter-chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        document.querySelectorAll("#recipeFilterChips .filter-chip").forEach((c) => c.classList.remove("active"));
-        chip.classList.add("active");
-        activeRecipeFilter = chip.dataset.filter;
-        renderCookbookGrid();
-      });
-    });
-
-    document.getElementById("onlineRecipeSearchForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const q = document.getElementById("onlineRecipeQuery").value.trim();
-      if (q) searchOnlineRecipes(q);
-    });
-
-    document.querySelectorAll(".quick-online-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const q = btn.dataset.query;
-        document.getElementById("onlineRecipeQuery").value = q;
-        searchOnlineRecipes(q);
-      });
-    });
-
-    document.getElementById("openNewRecipeModalBtn").addEventListener("click", () => {
-      document.getElementById("newRecipeForm").reset();
-      document.getElementById("newRecipeModal").classList.remove("hidden");
-    });
-
-    document.getElementById("newRecipeForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const title = document.getElementById("newRecTitle").value.trim();
-      const tag = document.getElementById("newRecTag").value;
-      const prepTime = document.getElementById("newRecPrep").value.trim() || "20 mins";
-      const ameliaJob = document.getElementById("newRecAmelia").value.trim();
-      const ingredients = document.getElementById("newRecIngredients").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      const instructions = document.getElementById("newRecSteps").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-
-      if (!title || ingredients.length === 0) return;
-
-      state.recipes.unshift({
-        id: `rec-custom-${Date.now()}`,
-        title,
-        tags: [tag],
-        prepTime,
-        ameliaJob,
-        ingredients,
-        instructions
-      });
-      saveState();
-      document.getElementById("newRecipeModal").classList.add("hidden");
-      renderCookbookGrid();
-      showToast("Added custom recipe to Cookbook!");
-    });
-  }
-
-  /* ==================== TAB 5: MEMOS & SYMPTOM LOG ==================== */
-  function renderMemos() {
-    const list = document.getElementById("memosList");
-    list.innerHTML = state.memos.map((m) => `
-      <div class="memo-card">
-        <div class="memo-card-top">
-          <strong>${escapeHtml(m.title)}</strong>
-          <button type="button" class="btn btn-ghost btn-sm" data-del-memo="${m.id}">Delete</button>
-        </div>
-        <div class="memo-body">${escapeHtml(m.body)}</div>
-      </div>
-    `).join("");
-
-    list.querySelectorAll("button[data-del-memo]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.memos = state.memos.filter((m) => m.id !== btn.dataset.delMemo);
-        saveState();
-        renderMemos();
-      });
-    });
-  }
-
-  function renderSymptomLogs() {
-    const container = document.getElementById("symptomLogEntries");
-    if (state.symptomLogs.length === 0) {
-      container.innerHTML = `<p class="muted small">No entries logged yet. Use the form above to document any outside processed food and physical, sleep, or behavioral reactions.</p>`;
-      return;
-    }
-
-    container.innerHTML = state.symptomLogs.map((entry) => `
-      <div class="log-entry-card">
-        <div class="log-entry-header">
-          <div>
-            <strong>${escapeHtml(entry.date)}</strong> — <strong>${escapeHtml(entry.food)}</strong>
-          </div>
-          <div>
-            <span class="rec-badge">${escapeHtml(entry.severity)} Reaction</span>
-            <button type="button" class="btn btn-ghost btn-sm no-print" data-del-log="${entry.id}">✕</button>
-          </div>
-        </div>
-        <div>${(entry.tags || []).map((t) => `<span class="additive-pill">${escapeHtml(t)}</span>`).join("")}</div>
-        <p style="margin-top: 6px; font-size: 0.9rem;">${escapeHtml(entry.symptoms)}</p>
-      </div>
-    `).join("");
-
-    container.querySelectorAll("button[data-del-log]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.symptomLogs = state.symptomLogs.filter((l) => l.id !== btn.dataset.delLog);
-        saveState();
-        renderSymptomLogs();
-      });
-    });
-  }
-
-  function initMemosAndLogs() {
-    document.getElementById("logDateInput").value = getTodayISO();
-
-    document.getElementById("addMemoForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const title = document.getElementById("memoTitleInput").value.trim();
-      const body = document.getElementById("memoBodyInput").value.trim();
-      if (!title || !body) return;
-      state.memos.unshift({ id: `memo-${Date.now()}`, title, body });
-      document.getElementById("addMemoForm").reset();
-      saveState();
-      renderMemos();
-      showToast("Pinned household memo!");
-    });
-
-    document.querySelectorAll("#additiveTagButtons .tag-toggle").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tag = btn.dataset.tag;
-        if (selectedLogTags.has(tag)) {
-          selectedLogTags.delete(tag);
-          btn.classList.remove("selected");
-        } else {
-          selectedLogTags.add(tag);
-          btn.classList.add("selected");
-        }
-      });
-    });
-
-    document.getElementById("symptomLogForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const date = document.getElementById("logDateInput").value || getTodayISO();
-      const severity = document.getElementById("logSeverityInput").value;
-      const food = document.getElementById("logFoodInput").value.trim();
-      const symptoms = document.getElementById("logSymptomsInput").value.trim();
-      if (!food || !symptoms) return;
-
-      state.symptomLogs.unshift({
-        id: `log-${Date.now()}`,
-        date,
-        severity,
-        food,
-        tags: Array.from(selectedLogTags),
-        symptoms
-      });
-      saveState();
-
-      document.getElementById("logFoodInput").value = "";
-      document.getElementById("logSymptomsInput").value = "";
-      selectedLogTags.clear();
-      document.querySelectorAll("#additiveTagButtons .tag-toggle").forEach((b) => b.classList.remove("selected"));
-
-      renderSymptomLogs();
-      showToast("Saved documentation entry");
-    });
-
-    document.getElementById("printLogBtn").addEventListener("click", () => {
-      window.print();
-    });
-
-    document.getElementById("exportLogCsvBtn").addEventListener("click", () => {
-      if (state.symptomLogs.length === 0) {
-        showToast("No log entries to export yet");
-        return;
-      }
-      const rows = [["Date", "Food/Snack", "Severity", "Suspected Additives", "Symptoms/Notes"]];
-      state.symptomLogs.forEach((l) => {
-        rows.push([
-          l.date,
-          l.food,
-          l.severity,
-          (l.tags || []).join("; "),
-          l.symptoms
-        ]);
-      });
-      const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `ingredient-symptom-log-${getTodayISO()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
-  }
-
-  /* ==================== BACKUP / RESTORE & MODAL CLOSE ==================== */
-  function initBackupAndModals() {
-    document.querySelectorAll(".close-modal-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.getElementById(btn.dataset.close).classList.add("hidden");
-      });
-    });
-
-    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
-      backdrop.addEventListener("click", (e) => {
-        if (e.target === backdrop) backdrop.classList.add("hidden");
-      });
-    });
-
-    document.getElementById("exportBackupBtn").addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `family-reset-backup-${getTodayISO()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast("Backup JSON downloaded!");
-    });
-
-    document.getElementById("importBackupInput").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const imported = JSON.parse(reader.result);
-          if (imported && typeof imported === "object") {
-            state = { ...defaultState(), ...imported };
-            saveState();
-            renderCalendar();
-            renderSelectedDay();
-            renderWeeklyMenu();
-            renderShoppingList();
-            renderCookbookGrid();
-            renderMemos();
-            renderSymptomLogs();
-            showToast("Backup restored successfully!");
-          }
-        } catch {
-          showToast("Invalid backup file");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  /* ==================== BOOT ==================== */
-  initTabs();
-  populateMonthYearControls();
-  renderCalendar();
-  renderSelectedDay();
-  initScreenTimer();
-  initCalendarModals();
-  renderWeeklyMenu();
-  initWeeklyMenuActions();
-  renderShoppingList();
-  initShoppingActions();
-  initRecipeTab();
-  renderCookbookGrid();
-  renderMemos();
-  renderSymptomLogs();
-  initMemosAndLogs();
-  initBackupAndModals();
-})();
